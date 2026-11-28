@@ -1,5 +1,6 @@
 import argparse
 from collections.abc import Callable
+from pathlib import Path
 from time import perf_counter
 
 from agent.adage_engine import (
@@ -10,6 +11,7 @@ from agent.adage_engine import (
     choose_placement,
 )
 from agent.task_classifier import Classification, SlmClassifier, classify_with_rules
+from simulator.workflow import replay_workflow
 
 
 # Profili sintetici per un batch di video detection.
@@ -95,9 +97,18 @@ def replay(mode: str, classify: Callable[[Task], Classification]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Replay locale di A²DAGE")
-    parser.add_argument("--slm-model", help="Nome del modello esposto dal server locale")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--slm-model", help="Nome del modello esposto dal server locale")
+    mode.add_argument("--workflow", type=Path, help="File JSON del workflow da verificare")
     parser.add_argument("--slm-url", default="http://127.0.0.1:8080", help="URL del server SLM")
     args = parser.parse_args()
+
+    if args.workflow:
+        try:
+            replay_workflow(args.workflow, PROFILES, NODES)
+        except (OSError, ValueError) as error:
+            parser.exit(2, f"Errore nel workflow: {error}\n")
+        return
 
     replay("Baseline con telemetria", lambda task: Classification("standard", "default"))
     replay("Classificazione a regole", classify_with_rules)

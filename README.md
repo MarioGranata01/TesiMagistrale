@@ -30,6 +30,49 @@ Con OpenJDK Temurin 21.0.12.1, due esecuzioni di Montage 25 con pianificazione `
 
 Su Montage 1.000 con `CRITICAL_PATH`, 16 VM e seed 0, le due build da sorgente, con e senza patch, hanno assegnato i task alle stesse VM e ottenuto 630,4825 s. Il JAR distribuito ha ottenuto 631,5665 s. Per confrontare una modifica ad A²DAGE con il suo controllo, usa due build da sorgente con lo stesso JDK e gli stessi argomenti. La sezione WP1 riporta separatamente i risultati del JAR distribuito.
 
+## Workflow JSON di esempio
+
+[`workflows/text-classification.json`](workflows/text-classification.json) descrive un workflow di classificazione del sentiment. I primi due task sono pronti da subito. Il task finale raccoglie i due risultati quando entrambe le classificazioni sono completate.
+
+| Campo | Significato |
+| --- | --- |
+| `schema_version` | Versione del formato. |
+| `workflow_id` | Identificativo del workflow. |
+| `tasks` | Elenco dei task del workflow. |
+| `id` | Identificativo univoco del task all'interno del workflow. |
+| `operation` | Operazione richiesta. `text_classification` assegna un'etichetta di sentiment e `aggregate` raccoglie i risultati dei predecessori. |
+| `description` | Descrizione in linguaggio naturale della richiesta. |
+| `depends_on` | ID dei task che devono completarsi con successo. Un elenco vuoto indica che il task è pronto all'invio. |
+| `input` | Input diretto del task. `text` è il testo da elaborare e `source_node` indica dove si trova prima dell'assegnazione. L'aggregazione riceve i risultati dei task elencati in `depends_on`. |
+| `limits.deadline_ms` | Tempo massimo in millisecondi dal momento in cui il task diventa pronto. Include classificazione della richiesta, coda, eventuale trasferimento e caricamento, ed esecuzione. |
+| `limits.minimum_quality` | Soglia di qualità tra 0 e 1 per i task di classificazione. Per il sentiment si usa l'accuratezza del modello su un insieme di testi con etichetta nota, calcolata come frazione di etichette corrette. |
+
+Gli ID in `depends_on` si riferiscono a task dello stesso workflow e le dipendenze formano un grafo senza cicli. Per stimare il trasferimento del testo, la dimensione dell'input in MB si ricava dai byte UTF-8 di `input.text`, divisi per 1.000.000.
+
+Le decisioni attese qui sotto usano i profili sintetici della demo come dati di prova. Ogni task è valutato singolarmente con i modelli già caricati e un overhead di classificazione pari a zero, per isolare la scelta modello–nodo.
+
+| Task | Decisione attesa | Motivo |
+| --- | --- | --- |
+| `classifica-urgente` | `leggero` su `cloud` | I 180 ms stimati sull'edge superano la deadline di 150 ms. Sul cloud il modello leggero rispetta sia la deadline sia la qualità minima di 0,65. |
+| `classifica-accurato` | `accurato` su `cloud` | Il modello leggero ha qualità stimata 0,72. Il modello accurato raggiunge 0,91 e rispetta la deadline di 500 ms. |
+| `aggrega-risultati` | Pronto dopo il completamento dei due predecessori | L'aggregazione raccoglie i due risultati senza un modello di inferenza. |
+
+Per verificare il workflow di esempio dalla radice del repository:
+
+```powershell
+python -B -m tests.test_text_workflow
+```
+
+I test caricano il JSON, controllano che l'aggregazione aspetti entrambe le classificazioni e verificano le scelte con i profili simulati. Coprono anche un task con deadline di 100 ms e qualità minima di 0,90, per il quale nessuna coppia è fattibile.
+
+Per vedere le decisioni direttamente dall'input JSON:
+
+```powershell
+python -B -m simulator.demo --workflow workflows/text-classification.json
+```
+
+Il replay valida gli ID e le dipendenze, quindi applica i limiti espliciti del JSON con i profili sintetici. Un task di classificazione assegnato viene considerato completato ai fini delle dipendenze. L'aggregazione è indicata come pronta quando tutti i suoi predecessori risultano completati nel replay. La durata dell'aggregazione sarà misurata eseguendo il workflow.
+
 ## Demo Python
 
 La traccia di esempio della demo usa richieste di rilevamento di oggetti in video, uno dei workload del piano operativo *Agentic-ADAGE*. Due modelli, un nodo edge e un nodo cloud con profili sintetici permettono di osservare le scelte dello scheduler.

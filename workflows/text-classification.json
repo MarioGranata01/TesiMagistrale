@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "workflow_id": "sentiment-testuale",
+  "tasks": [
+    {
+      "id": "classifica-urgente",
+      "operation": "text_classification",
+      "description": "Classifica il sentiment del testo in tempo reale.",
+      "depends_on": [],
+      "input": {
+        "source_node": "edge",
+        "text": "Il servizio è stato rapido e il personale molto disponibile."
+      },
+      "limits": {
+        "deadline_ms": 150,
+        "minimum_quality": 0.65
+      }
+    },
+    {
+      "id": "classifica-accurato",
+      "operation": "text_classification",
+      "description": "Classifica il sentiment del testo con alta precisione.",
+      "depends_on": [],
+      "input": {
+        "source_node": "edge",
+        "text": "Il prodotto è arrivato in ritardo e l'assistenza non ha risposto."
+      },
+      "limits": {
+        "deadline_ms": 500,
+        "minimum_quality": 0.88
+      }
+    },
+    {
+      "id": "aggrega-risultati",
+      "operation": "aggregate",
+      "description": "Raccogli le due etichette di sentiment in un unico risultato.",
+      "depends_on": [
+        "classifica-urgente",
+        "classifica-accurato"
+      ],
+      "limits": {
+        "deadline_ms": 200
+      }
+    }
+  ]
+}
