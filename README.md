@@ -73,6 +73,63 @@ python -B -m simulator.demo --workflow workflows/text-classification.json
 
 Il replay valida gli ID e le dipendenze, quindi applica i limiti espliciti del JSON con i profili sintetici. Un task di classificazione assegnato viene considerato completato ai fini delle dipendenze. L'aggregazione è indicata come pronta quando tutti i suoi predecessori risultano completati nel replay. La durata dell'aggregazione sarà misurata eseguendo il workflow.
 
+## Prima prova reale di sentiment
+
+Avvia `llama-server` con il modello esposto come `qwen2.5-local`. Esegui il comando dalla radice del repository per inviare al modello il testo di un task.
+
+```powershell
+python -B -m simulator.sentiment_probe --workflow workflows/text-classification.json --task classifica-urgente --expected positiva --model qwen2.5-local
+```
+
+Per il secondo testo usa `--task classifica-accurato --expected negativa`. L'etichetta attesa viene usata per il confronto dopo la risposta. Se il server usa un altro indirizzo, passalo con `--url`.
+
+Il comando stampa un record JSON con modello, client, risposta grezza, etichetta attesa, etichetta osservata e latenza. Il tempo è misurato dal client dall'invio della richiesta alla lettura della risposta completa. Le deadline del replay si applicano alle assegnazioni simulate. Questa prova riguarda un singolo task; un errore di connessione o del formato HTTP interrompe il comando con un messaggio.
+
+## Esecuzione reale del workflow
+
+Con `llama-server` attivo puoi eseguire il workflow completo dalla cartella del progetto.
+
+```powershell
+python -B -m simulator.live_workflow --workflow workflows/text-classification.json
+```
+
+Il comando invia i due testi al modello in sequenza e usa i requisiti già presenti nel JSON. Il task finale raccoglie le etichette in un oggetto con gli ID dei task come chiavi. L'aggregazione avviene nel programma locale quando sono disponibili tutte le risposte valide. Se una richiesta fallisce o produce un'etichetta non valida, gli altri task indipendenti continuano e i task che dipendono da quello fallito restano in attesa.
+
+Questa esecuzione pilota usa un endpoint reale. Misura il tempo dal momento in cui ogni task diventa pronto, compresa l'attesa dovuta all'esecuzione in sequenza. Un risultato arrivato oltre la deadline viene mostrato e può alimentare l'aggregazione. Le soglie di qualità sono riportate come requisiti del JSON. Misurare l'accuratezza del modello richiede più testi con etichetta di riferimento.
+
+Il server predefinito è `127.0.0.1:8080` con modello `qwen2.5-local`. Le opzioni `--url` e `--model` permettono di usare un altro server. Con `--json` puoi salvare lo stato dei task, il risultato aggregato, i tempi e gli ID delle risposte.
+
+## Dalla richiesta al risultato
+
+Con `llama-server` attivo, i quattro esempi usano lo stesso commento e cambiano soltanto le istruzioni. L'LLM deduce la classe della richiesta e la restituisce come etichetta JSON. Il server deve supportare `response_format` con uno schema JSON. La politica associa a quella classe la deadline e la qualità minima, poi il modello di esecuzione restituisce il sentiment.
+
+| Richiesta | Classe attesa | Deadline | Qualità minima |
+| --- | --- | ---: | ---: |
+| Classifica il sentiment di questo commento. | `standard` | 500 ms | 0,65 |
+| Mi serve subito il sentiment di questo commento. | `tempo_reale` | 150 ms | 0,65 |
+| Classifica il sentiment di questo commento con la massima accuratezza. | `alta_precisione` | 500 ms | 0,88 |
+| Dammi subito il sentiment di questo commento con la massima accuratezza. | `tempo_reale_alta_precisione` | 150 ms | 0,88 |
+
+Dalla radice del repository puoi provare i quattro esempi o scrivere un'istruzione tua.
+
+```powershell
+python -B -m simulator.live_request --demo --pilot
+python -B -m simulator.live_request --pilot --request 'Dimmi subito il sentiment del commento.' --text 'Il servizio è stato rapido e cordiale.'
+```
+
+Il comando usa per impostazione predefinita `qwen2.5-local` su `127.0.0.1:8080`. Puoi configurare l'endpoint con `--url` e il modello con `--model`. In modalità pilota tutte le richieste vengono misurate sul nodo configurato, anche se la deadline viene superata. Con un profilo reale per quella coppia, passa la latenza con `--estimated-ms` e l'accuratezza con `--accuracy`. Lo scheduler usa questi dati e il tempo di classificazione misurato per decidere se assegnare la richiesta. Se il profilo manca o la coppia non soddisfa i requisiti, la richiesta viene rinviata.
+
+Il programma riporta il nodo assegnato e il nodo usato dopo una risposta di inferenza ricevuta dall'endpoint. Mostra anche l'URL, il modello e, quando presente, l'ID di risposta restituito dal server. Il tempo totale misura dalla classificazione della richiesta al risultato del sentiment. Per salvare la traccia, aggiungi `--json` e reindirizza l'output a un file.
+
+Per verificare il nodo locale mentre il server è attivo, puoi controllare il modello servito e il processo in ascolto sulla porta 8080.
+
+```powershell
+(Invoke-RestMethod 'http://127.0.0.1:8080/v1/models').data | Select-Object id
+Get-NetTCPConnection -LocalPort 8080 -State Listen | ForEach-Object { Get-Process -Id $_.OwningProcess }
+```
+
+Per un indirizzo remoto, la traccia identifica l'endpoint che ha risposto. I log del server remoto permettono di verificare l'host e l'hardware che ha eseguito il modello.
+
 ## Demo Python
 
 La traccia di esempio della demo usa richieste di rilevamento di oggetti in video, uno dei workload del piano operativo *Agentic-ADAGE*. Due modelli, un nodo edge e un nodo cloud con profili sintetici permettono di osservare le scelte dello scheduler.

@@ -12,6 +12,7 @@ class WorkflowTask:
     dependencies: tuple[str, ...]
     deadline_ms: float
     request: Task | None
+    input_text: str | None = None
 
 
 def require_text(fields: dict, key: str, context: str) -> str:
@@ -85,7 +86,16 @@ def parse_task(task_id: str, record: dict) -> WorkflowTask:
         source_node=source_node,
         limits=Requirements(deadline_ms=deadline, minimum_quality=quality),
     )
-    return WorkflowTask(tuple(dependencies), deadline, request)
+    return WorkflowTask(tuple(dependencies), deadline, request, input_text=text)
+
+
+def prepare_graph(tasks: dict[str, WorkflowTask]) -> TopologicalSorter[str]:
+    graph = TopologicalSorter({task_id: task.dependencies for task_id, task in tasks.items()})
+    try:
+        graph.prepare()
+    except CycleError as error:
+        raise ValueError("Le dipendenze del workflow formano un ciclo.") from error
+    return graph
 
 
 def replay_workflow(
@@ -94,11 +104,7 @@ def replay_workflow(
     nodes: dict[str, NodeState],
 ) -> None:
     workflow_id, tasks = load_workflow(path)
-    graph = TopologicalSorter({task_id: task.dependencies for task_id, task in tasks.items()})
-    try:
-        graph.prepare()
-    except CycleError as error:
-        raise ValueError("Le dipendenze del workflow formano un ciclo.") from error
+    graph = prepare_graph(tasks)
 
     print(f"Workflow {workflow_id} con profili simulati")
     print("Il replay considera completati i task di classificazione assegnati.\n")
