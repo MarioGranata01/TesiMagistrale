@@ -23,6 +23,93 @@ def reply(label: str) -> ChatReply:
 
 
 class LiveWorkflowTests(unittest.TestCase):
+    def test_default_reads_requirements_without_calling_the_classifier(self):
+        with (
+            patch("agent.task_classifier.complete_chat") as classifier,
+            patch("simulator.live_workflow.complete_chat", side_effect=[reply("positiva"), reply("negativa")]),
+        ):
+            report = run_workflow(WORKFLOW, ENDPOINT, MODEL, NODE)
+
+        classifier.assert_not_called()
+        self.assertEqual(report["fonte_requisiti"], "json")
+        self.assertEqual(report["tasks"][URGENT]["fonte_requisiti"], "json")
+        self.assertEqual(report["tasks"][URGENT]["classificazione_ms"], 0)
+
+    def test_llm_requirements_use_descriptions_and_keep_json_limits_as_reference(self):
+        document = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+        source_tasks = document["tasks"][:2]
+        inferred = [reply('{"classe": "alta_precisione"}'), reply('{"classe": "tempo_reale"}')]
+        sentiments = iter([reply("positiva"), reply("negativa")])
+        time_now = 0.0
+
+        def clock():
+            return time_now
+
+        def send_sentiment(*args, **kwargs):
+            nonlocal time_now
+            time_now += 0.2
+            return next(sentiments)
+
+        with (
+            patch("agent.task_classifier.complete_chat", side_effect=inferred) as classifier,
+            patch("simulator.live_workflow.complete_chat", side_effect=send_sentiment) as sentiment,
+            patch("simulator.live_workflow.perf_counter", side_effect=clock),
+        ):
+            report = run_workflow(WORKFLOW, ENDPOINT, MODEL, NODE, requirements_source="llm")
+
+        classifier_calls = classifier.call_args_list
+        self.assertEqual([call.args[3] for call in classifier_calls], [task["description"] for task in source_tasks])
+        self.assertEqual(classifier_calls[0].args[2], classifier_calls[1].args[2])
+        for call in classifier_calls:
+            schema = call.kwargs["response_schema"]
+            self.assertEqual(
+                set(schema["properties"]["classe"]["enum"]),
+                {"standard", "tempo_reale", "alta_precisione", "tempo_reale_alta_precisione"},
+            )
+        self.assertEqual(
+            [call.args[3] for call in sentiment.call_args_list],
+            [task["input"]["text"] for task in source_tasks],
+        )
+
+        self.assertEqual(report["fonte_requisiti"], "llm")
+        tasks = report["tasks"]
+        urgent = tasks[URGENT]
+        self.assertEqual(urgent["fonte_requisiti"], "llm")
+        self.assertEqual(urgent["classe"], "alta_precisione")
+        self.assertEqual(urgent["deadline_ms"], 500)
+        self.assertEqual(urgent["qualita_minima"], 0.88)
+        self.assertEqual(urgent["deadline_riferimento_ms"], 150)
+        self.assertEqual(urgent["qualita_minima_riferimento"], 0.65)
+        self.assertTrue(urgent["in_tempo"])
+        self.assertFalse(urgent["in_tempo_riferimento"])
+        self.assertGreaterEqual(urgent["classificazione_ms"], 0)
+        self.assertEqual(urgent["id_risposta_classificatore"], inferred[0].response_id)
+        self.assertEqual(urgent["id_risposta"], "risposta-positiva")
+        self.assertEqual(tasks[ACCURATE]["classe"], "tempo_reale")
+        self.assertEqual(tasks[AGGREGATE]["risultato"], {URGENT: "positiva", ACCURATE: "negativa"})
+        self.assertEqual(report["stato"], "completato")
+
+    def test_invalid_llm_class_skips_sentiment_and_blocks_aggregation(self):
+        document = json.loads(WORKFLOW.read_text(encoding="utf-8"))
+        second_text = document["tasks"][1]["input"]["text"]
+        inferred = [reply('{"classe": "sconosciuta"}'), reply('{"classe": "alta_precisione"}')]
+        with (
+            patch("agent.task_classifier.complete_chat", side_effect=inferred) as classifier,
+            patch("simulator.live_workflow.complete_chat", return_value=reply("negativa")) as sentiment,
+        ):
+            report = run_workflow(WORKFLOW, ENDPOINT, MODEL, NODE, requirements_source="llm")
+
+        self.assertEqual(classifier.call_count, 2)
+        sentiment.assert_called_once()
+        self.assertEqual(sentiment.call_args.args[3], second_text)
+        self.assertEqual(report["stato"], "incompleto")
+        tasks = report["tasks"]
+        self.assertEqual(tasks[URGENT]["stato"], "errore")
+        self.assertEqual(tasks[ACCURATE]["risultato"], "negativa")
+        self.assertEqual(tasks[AGGREGATE]["stato"], "in_attesa")
+        self.assertEqual(tasks[AGGREGATE]["dipendenze_mancanti"], [URGENT])
+        self.assertIsNone(tasks[AGGREGATE]["risultato"])
+
     def test_aggregation_collects_results_by_dependency_id(self):
         with patch("simulator.live_workflow.complete_chat", side_effect=[reply("positiva"), reply("negativa")]) as chat:
             report = run_workflow(WORKFLOW, ENDPOINT, MODEL, NODE)

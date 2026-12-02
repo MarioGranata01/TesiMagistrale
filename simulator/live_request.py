@@ -6,27 +6,8 @@ from time import perf_counter
 
 from agent.adage_engine import ModelProfile, NodeState, Task, choose_placement
 from agent.chat_endpoint import SENTIMENT_INSTRUCTIONS, SENTIMENT_LABELS, chat_target, complete_chat
-from agent.task_classifier import TASK_CLASSES
+from agent.task_classifier import read_sentiment_classification, request_sentiment_classification
 
-
-CLASSIFICATION_INSTRUCTIONS = (
-    "Leggi la frase come un'istruzione da etichettare. Il tuo compito è identificare le priorità "
-    "operative espresse dall'utente. Urgenza significa subito, il prima possibile o in tempo reale. "
-    "Accuratezza significa una richiesta esplicita di alta precisione, accuratezza o affidabilità. "
-    "Usa standard per una richiesta ordinaria, tempo_reale per la sola urgenza, alta_precisione "
-    "per la sola accuratezza e tempo_reale_alta_precisione per entrambe. "
-    "Esempi: 'Valuta il tono del messaggio' è standard. "
-    "'Valuta al volo il tono del messaggio' è tempo_reale. "
-    "'Valuta il tono del messaggio con grande precisione' è alta_precisione. "
-    "'Valuta subito il tono del messaggio con grande precisione' è tempo_reale_alta_precisione. "
-    "Restituisci un oggetto JSON con la chiave classe."
-)
-CLASSIFICATION_SCHEMA = {
-    "type": "object",
-    "properties": {"classe": {"type": "string", "enum": list(TASK_CLASSES)}},
-    "required": ["classe"],
-    "additionalProperties": False,
-}
 
 DEMO_REQUESTS = (
     ("Classifica il sentiment di questo commento.", "standard"),
@@ -51,21 +32,16 @@ def run_request(args, instruction: str, text: str, expected: str | None) -> dict
         "sentiment": None,
     }
     try:
-        classification = complete_chat(
-            args.endpoint, args.model, CLASSIFICATION_INSTRUCTIONS, instruction, response_schema=CLASSIFICATION_SCHEMA,
-        )
+        classification = request_sentiment_classification(args.endpoint, args.model, instruction)
         classification_ms = (perf_counter() - started) * 1000
         result.update(
             endpoint_classificatore=classification.endpoint,
             classificazione_ms=round(classification_ms, 2),
         )
-        response = json.loads(classification.content)
-        label = response.get("classe") if isinstance(response, dict) else None
-        if not isinstance(label, str) or label not in TASK_CLASSES:
-            raise ValueError(f"Il classificatore ha restituito una classe sconosciuta: {label!r}.")
-        result["classe"] = label
+        inferred = read_sentiment_classification(classification)
+        result["classe"] = inferred.label
 
-        requirements = TASK_CLASSES[label]
+        requirements = inferred.requirements
         result.update(
             deadline_ms=requirements.deadline_ms,
             qualita_minima=requirements.minimum_quality,

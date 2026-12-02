@@ -99,6 +99,24 @@ Questa esecuzione pilota usa un endpoint reale. Misura il tempo dal momento in c
 
 Il server predefinito è `127.0.0.1:8080` con modello `qwen2.5-local`. Le opzioni `--url` e `--model` permettono di usare un altro server. Con `--json` puoi salvare lo stato dei task, il risultato aggregato, i tempi e gli ID delle risposte.
 
+Per far dedurre a Qwen i requisiti degli stessi due task, aggiungi `--requirements llm`.
+
+```powershell
+python -B -m simulator.live_workflow --workflow workflows/text-classification.json --requirements llm
+```
+
+Qwen legge la descrizione del task e la politica associa alla classe dedotta una deadline e una qualità minima. Il testo da elaborare viene inviato nella successiva richiesta di sentiment. L'aggregazione usa le etichette delle due risposte valide. La traccia JSON conserva anche i requisiti di riferimento, il tempo e l'ID della risposta del classificatore e l'esito rispetto alla deadline di riferimento. Per confrontare i due percorsi usa `--requirements json` e `--requirements llm` sullo stesso file e con lo stesso modello e nodo.
+
+### Confronto ripetuto tra requisiti JSON e LLM
+
+Con lo stesso endpoint e lo stesso modello, esegui il confronto salvando le tracce in una nuova cartella.
+
+```powershell
+python -B -m simulator.benchmark_workflow --workflow workflows/text-classification.json --url http://127.0.0.1:8081 --output "$env:USERPROFILE/Documents/Codex/TesiMagistrale/confronto-workflow"
+```
+
+Il comando fa un lancio di riscaldamento per ogni modalità e poi quattro coppie misurate. L'ordine si alterna tra JSON e LLM. Usa `--pairs` per impostare un altro numero pari di coppie. La cartella contiene una copia del workflow, la configurazione, le tracce grezze e il riepilogo. Il programma riporta le mediane sui lanci completati, verifica le deadline rispetto ai valori del JSON e conta le classi e i risultati aggregati coincidenti. I lanci di riscaldamento restano nelle tracce. Le misure in tabella usano solo le coppie successive.
+
 ## Dalla richiesta al risultato
 
 Con `llama-server` attivo, i quattro esempi usano lo stesso commento e cambiano soltanto le istruzioni. L'LLM deduce la classe della richiesta e la restituisce come etichetta JSON. Il server deve supportare `response_format` con uno schema JSON. La politica associa a quella classe la deadline e la qualità minima, poi il modello di esecuzione restituisce il sentiment.
